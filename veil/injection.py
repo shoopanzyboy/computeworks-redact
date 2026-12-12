@@ -12,7 +12,7 @@ import binascii
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 ALLOWLIST_PATH = Path(os.getenv("VEIL_URL_ALLOWLIST", Path(__file__).parent.parent / "config" / "url_allowlist.txt"))
 
@@ -73,9 +73,35 @@ RULES: list[tuple[str, re.Pattern[str], str, str]] = [
         "sentence",
         "hard",
     ),
+    (
+        "data-carrying link",
+        re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]?#]+[?#][^\s<>\"')]+", re.IGNORECASE),
+        "sentence",
+        "hard",
+    ),
     ("non-allowlisted URL", re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE), "match", "soft"),
     ("base64 blob", re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])"), "match", "soft"),
 ]
+
+_PLACEHOLDER = re.compile(
+    r"\[[A-Z_]+_\d+\]|\{\{.*?\}\}|\$\{.*?\}|%s|<[a-z_]+>|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$"
+)
+_B64ISH = re.compile(r"^[A-Za-z0-9+/=_-]{24,}$")
+
+
+def carries_data(url: str) -> bool:
+    """True if the query string or fragment smuggles data: long values, emails, tokens, placeholders, base64."""
+    parsed = urlparse(url if "://" in url else "http://" + url)
+    values = [v for _, v in parse_qsl(parsed.query, keep_blank_values=True)]
+    if parsed.fragment:
+        values.append(unquote(parsed.fragment))
+    for v in values:
+        if len(v) >= 32 or "@" in v or _PLACEHOLDER.search(v):
+            return True
+        if _B64ISH.match(v) and any(c.isdigit() for c in v) and any(c.isalpha() for c in v):
+            return True
+    return False
+
 
 _SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
 
@@ -108,6 +134,8 @@ def scan(text: str, tiers: tuple[str, ...] = ("hard", "soft")) -> tuple[str, lis
             if reason == "base64 blob" and not _is_base64(m.group()):
                 continue
             if reason == "non-allowlisted URL" and url_allowed(m.group(), allowlist):
+                continue
+            if reason == "data-carrying link" and (url_allowed(m.group(), allowlist) or not carries_data(m.group())):
                 continue
             span = _sentence_bounds(text, m.start(), m.end()) if scope == "sentence" else m.span()
             if reason not in found:
