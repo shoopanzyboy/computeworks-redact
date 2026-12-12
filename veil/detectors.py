@@ -97,7 +97,8 @@ def detect_names(text: str) -> list[Detection]:
     return [
         Detection("NAME", e.start_char, e.end_char, e.text)
         for e in _nlp()(text).ents
-        if e.label_ == "PERSON" and len(e.text.strip()) > 1
+        # require a proper noun: the small model sometimes tags sentence-initial verbs ("Summarise") as PERSON
+        if e.label_ == "PERSON" and len(e.text.strip()) > 1 and any(t.pos_ == "PROPN" for t in e)
     ]
 
 

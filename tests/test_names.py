@@ -10,7 +10,8 @@ def test_person_name_redacted():
 
 
 def test_common_words_not_flagged():
-    assert [d for d in detect("Please summarise the quarterly report by Friday.", []) if d.type == "NAME"] == []
+    for text in ["Please summarise the quarterly report by Friday.", "Summarise this report in three bullet points."]:
+        assert [d for d in detect(text, []) if d.type == "NAME"] == []
 
 
 def test_name_round_trip_restore():
