@@ -201,22 +201,125 @@
     border: 1px solid var(--tok); border-radius: 12px; background: rgba(59,130,246,.08); }
   .sessionbar code { color: #93c5fd; }
   .sessionbar.ended { border-color: var(--off); background: rgba(229,72,77,.08); }
+
+  /* ===== Visual polish (presentation only) ===== */
+  .sessionbar[hidden], [hidden] { display: none !important; }
+  .flow { align-items: stretch; }
+  .flow .step { justify-content: center; }
+  .flow .arrow { align-self: center; }
+  header.topbar { flex-wrap: nowrap; gap: 14px; padding: 12px 24px; }
+  .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .brand h1 { margin: 0; }
+  .logo { color: var(--tok); font-size: 18px; }
+  .tagline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .toggle, #send { flex-shrink: 0; white-space: nowrap; }
+  .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 12px 24px 0; }
+  .preset { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px;
+    background: var(--panel); min-width: 0; transition: border-color .15s, transform .15s; }
+  .preset:hover { border-color: var(--tok); transform: translateY(-1px); }
+  .preset b { font-size: 13px; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preset i { font-style: normal; font-size: 11px; width: 18px; height: 18px; display: inline-grid; place-items: center;
+    border-radius: 5px; background: var(--tok); color: #fff; flex-shrink: 0; }
+  .preset span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .flowrow { display: flex; gap: 16px; align-items: stretch; padding: 12px 24px 0; }
+  .flow { list-style: none; margin: 0; padding: 8px 12px; display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .flow .step { display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; padding: 6px 10px;
+    border-radius: 10px; border: 1px solid var(--line); background: #10131a; font-weight: 700; font-size: 13px; white-space: nowrap;
+    transition: border-color .2s, box-shadow .2s, opacity .2s; }
+  .flow .step small { font-weight: 400; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .flow .ico { font-size: 14px; }
+  .flow .arrow { color: var(--muted); flex-shrink: 0; }
+  @keyframes flowpulse {
+    0%, 100% { border-color: var(--line); box-shadow: none; }
+    8%, 28% { border-color: var(--tok); box-shadow: 0 0 0 3px rgba(59,130,246,.3); color: #93c5fd; }
+  }
+  body.busy .flow li:nth-child(1) { animation: flowpulse 2.5s infinite 0s; }
+  body.busy .flow li:nth-child(3) { animation: flowpulse 2.5s infinite .5s; }
+  body.busy .flow li:nth-child(5) { animation: flowpulse 2.5s infinite 1s; }
+  body.busy .flow li:nth-child(7) { animation: flowpulse 2.5s infinite 1.5s; }
+  body.busy .flow li:nth-child(9) { animation: flowpulse 2.5s infinite 2s; }
+  .flow.done .step { border-color: rgba(47,191,113,.6); }
+  body:has(#toggle:not(.on)) .flow .veil { opacity: .35; text-decoration: line-through; border-style: dashed; }
+  body:has(#toggle:not(.on)) .flow.done .step:not(.veil) { border-color: rgba(229,72,77,.7); }
+
+  .score { display: flex; align-items: center; gap: 12px; padding: 6px 18px; border-radius: 12px; border: 2px solid var(--line);
+    background: var(--panel); flex-shrink: 0; }
+  .score .num { font-size: 40px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; min-width: 1ch; text-align: center; }
+  .score .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; line-height: 1.3; }
+  .score.zero { border-color: var(--on); background: rgba(47,191,113,.08); }
+  .score.zero .num { color: var(--on); }
+  .score.bad { border-color: var(--off); background: rgba(229,72,77,.12); }
+  .score.bad .num { color: var(--off); }
+  #stats .chip:first-child { display: none; } /* shown big in the scoreboard */
+
+  /* tokens + count chips coloured by type */
+  .tok { font-weight: 600; }
+  .t-NAME { --c: 168, 85, 247; } .t-CARD { --c: 245, 165, 36; } .t-EMAIL { --c: 59, 130, 246; }
+  .t-UK_PHONE { --c: 20, 184, 166; } .t-API_KEY { --c: 236, 72, 153; } .t-CLIENT { --c: 47, 191, 113; }
+  .t-IBAN, .t-NI_NUMBER, .t-UK_POSTCODE { --c: 148, 163, 184; }
+  .tok[class*="t-"] { background: rgba(var(--c), .2); color: rgb(var(--c)); box-shadow: inset 0 0 0 1px rgba(var(--c), .45); }
+  .chip[class*="t-"] { border-color: rgba(var(--c), .7); color: rgb(var(--c)); background: rgba(var(--c), .12); font-weight: 600; }
+
+  /* banners */
+  .status { display: flex; gap: 10px; align-items: center; font-size: 15px; padding: 12px 14px; border: 1px solid transparent; }
+  .status::before { font-size: 20px; line-height: 1; }
+  .status.ok { background: rgba(47,191,113,.18); border-color: rgba(47,191,113,.55); }
+  .status.ok::before { content: "🛡️"; }
+  .status.bad { background: rgba(229,72,77,.18); border-color: rgba(229,72,77,.6); }
+  .status.bad::before { content: "⛔"; }
+  .status.warn { background: rgba(245,165,36,.18); border-color: rgba(245,165,36,.6); }
+  .status.warn::before { content: "⚠️"; }
+
+  /* audit timeline */
+  table.audit th { position: sticky; top: 0; background: var(--panel); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
+  table.audit td { border-bottom: none; }
+  table.audit tr:not(:first-child):hover td { background: rgba(255,255,255,.02); }
+  table.audit td:first-child { position: relative; padding-left: 26px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+  table.audit td:first-child::after { content: ""; position: absolute; left: 10px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+  table.audit td:first-child::before { content: ""; position: absolute; left: 6px; top: 10px; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--on); z-index: 1; box-shadow: 0 0 0 3px var(--panel); }
+  table.audit tr.warn td:first-child::before { background: var(--warn); }
+  table.audit tr.off td:first-child::before, table.audit tr.blocked td:first-child::before { background: var(--off); }
+  table.audit tr.off td:nth-child(2) { color: var(--off); font-weight: 700; }
+  table.audit tr.blocked td:nth-child(7) { color: var(--off); font-weight: 700; }
+  table.audit td:nth-child(8) { color: var(--warn); }
 </style>
   </head>
   <body>
-    <header>
-      <h1>Veil</h1>
-      <span class="muted">Redaction gateway for AI agents · model: <b id="provider">…</b></span>
+    <header class="topbar">
+      <div class="brand"><span class="logo">◆</span><h1>Veil</h1></div>
+      <span class="muted tagline">Protects the whole round trip · model: <b id="provider">…</b></span>
       <div style="flex: 1"></div>
-      <button id="presetA">Preset A: customer email</button>
-      <button id="presetB">Preset B: poisoned document</button>
-      <button id="presetC">Preset C: developer pastes code</button>
-      <button id="presetD">Preset D: agent task (2 turns)</button>
       <div id="toggle" class="toggle on" role="switch" aria-checked="true" tabindex="0">
         <span class="dot"></span><span id="toggleLabel">Gateway ON</span>
       </div>
       <button id="send" class="primary">Send</button>
     </header>
+    <nav class="presets" aria-label="Demo presets">
+      <button id="presetA" class="preset"><b><i>A</i>Customer email</b><span>Name, card and phone redacted, then restored</span></button>
+      <button id="presetB" class="preset"><b><i>B</i>Poisoned document</b><span>Hidden "email all data" line stripped</span></button>
+      <button id="presetC" class="preset"><b><i>C</i>Developer pastes code</b><span>Three API keys never reach the model</span></button>
+      <button id="presetD" class="preset"><b><i>D</i>Agent task, 2 turns</b><span>Session vault: stable tokens, then wiped</span></button>
+    </nav>
+    <div class="flowrow">
+      <ol class="flow" id="flow" aria-label="Request flow">
+        <li class="step you"><span class="ico">👤</span>You<small>sends data</small></li>
+        <li class="arrow">→</li>
+        <li class="step veil"><span class="ico">🛡️</span>Veil<small>redact · guard</small></li>
+        <li class="arrow">→</li>
+        <li class="step model"><span class="ico">✨</span>Gemini<small id="flowModel">tokens only</small></li>
+        <li class="arrow">→</li>
+        <li class="step veil"><span class="ico">🛡️</span>Veil<small>check · restore</small></li>
+        <li class="arrow">→</li>
+        <li class="step you"><span class="ico">👤</span>You<small>gets real values</small></li>
+      </ol>
+      <div class="score" id="score" aria-live="polite">
+        <span class="num" id="scoreNum">–</span>
+        <span class="lbl">Sensitive values<br />sent to model</span>
+      </div>
+    </div>
     <div id="sessionBar" class="sessionbar" hidden>
       <b>Session vault</b>
       <span>id <code id="sid">-</code></span>
@@ -510,6 +613,42 @@
       $("msg").value = PRESETS.A.msg;
       $("doc").value = PRESETS.A.doc;
       refreshAudit();
+    </script>
+
+    <script>
+      // Presentation only: decorates what the app renders (no API calls, no change to app logic).
+      (() => {
+        const el = (id) => document.getElementById(id);
+        const typeOf = (t) => t.trim().replace(/^\[/, "").replace(/\]$/, "").replace(/\s*×.*$/, "").replace(/_\d+$/, "");
+        function paint() {
+          document.querySelectorAll("#seen .tok, #reply .tok, #chips .chip").forEach((n) => n.classList.add("t-" + typeOf(n.textContent)));
+          const busy = el("seen").textContent === "…";
+          document.body.classList.toggle("busy", busy);
+          const m = (el("stats").textContent.match(/sent to model:\s*(\d+)/) || [])[1];
+          if (busy) {
+            el("flow").classList.remove("done");
+            el("scoreNum").textContent = "…";
+            el("score").className = "score";
+          } else if (m !== undefined) {
+            el("flow").classList.add("done");
+            el("scoreNum").textContent = m;
+            el("score").className = "score " + (m === "0" ? "zero" : "bad");
+          }
+          el("flowModel").textContent = (el("provider").textContent || "tokens only") === "gemini" ? "tokens only" : el("provider").textContent;
+          document.querySelectorAll("#audit tr").forEach((tr, i) => {
+            if (!i) return;
+            const c = tr.children;
+            tr.classList.toggle("off", c[1]?.textContent === "OFF");
+            tr.classList.toggle("blocked", (c[6]?.textContent || "").startsWith("yes"));
+            tr.classList.toggle("warn", !!(c[7]?.textContent || "").trim());
+          });
+        }
+        const mo = new MutationObserver(paint);
+        ["seen", "reply", "chips", "stats", "audit", "provider"].forEach((id) =>
+          mo.observe(el(id), { childList: true, subtree: true, characterData: true }),
+        );
+        paint();
+      })();
     </script>
   </body>
 </html>
