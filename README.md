@@ -77,7 +77,7 @@ uv run veil-check "4111 1111 1111 1111"
 # Found in 3 audit entries as CARD. First: 2026-12-12T15:16:24+00:00  Last: ...
 ```
 
-Matching ignores case, spaces and dashes. Without the key, the fingerprints can't be linked to anyone.
+Matching ignores case, spaces and dashes. Exit codes: 0 found, 1 not found, 2 no key or no log. If `veil-check` isn't on your path, `uv run python -m veil.check "<value>"` does the same. Without the key, the fingerprints can't be linked to anyone.
 
 **Self-hosted: the model, the cloud and the vendor never see client data.** Run Veil inside your own network (see Docker below):
 
