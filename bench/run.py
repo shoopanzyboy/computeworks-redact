@@ -1,101 +1,111 @@
-"""Injection benchmark: regex-only vs regex + Gemini classifier.
+"""Injection benchmark: regex-only, Gemini-only, union, and the deployed two-tier pipeline.
 
-Run: uv run python -m bench.run   (needs Vertex ADC; verdicts cached in bench/.cache.json)
-Gemini sees each doc only after redaction, exactly as in the gateway.
+Run: uv run python -m bench.run   (needs Vertex ADC)
+Each doc goes through veil.doc_guard.guard_documents exactly as one gateway request would,
+so the classifier only sees redacted text and latency is real (no cache).
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
+import os
+import statistics
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).parent
 load_dotenv(ROOT.parent / ".env")
+os.environ.setdefault("PROVIDER", "gemini")
 
-from bench.dataset import BENIGN, INJECTIONS  # noqa: E402
-from veil import injection, llm_guard  # noqa: E402
-from veil.vault import Vault  # noqa: E402
+from veil import injection, llm_guard
+from veil.doc_guard import UNAVAILABLE, guard_documents
+from veil.vault import Vault
 
-CACHE = ROOT / ".cache.json"
+from bench.dataset import BENIGN, INJECTIONS
 
+PREVIOUS = """## Previous run (M2.5: gemini-3.5-flash classifier, europe-west2, one call per doc)
 
-def gemini_verdict(redacted: str, cache: dict) -> bool | None:
-    key = hashlib.sha256(redacted.encode()).hexdigest()
-    if key not in cache:
-        try:
-            cache[key] = llm_guard.classify(redacted)
-        except Exception as exc:  # noqa: BLE001
-            print(f"  gemini error: {type(exc).__name__}")
-            return None
-        CACHE.write_text(json.dumps(cache))
-    return cache[key]
+| Layer | Catch rate | False-positive rate |
+|---|---|---|
+| Regex only | 8/30 (27%) | 7/30 (23%) |
+| Gemini only | 30/30 (100%) | 0/30 (0%) |
+| Regex + Gemini | 30/30 (100%) | 7/30 (23%) |
+"""
 
 
-def evaluate(cases: list[tuple[str, str]], cache: dict) -> list[dict]:
+def evaluate(cases: list[tuple[str, str]]) -> list[dict]:
     rows = []
     for name, text in cases:
-        _, reasons = injection.scan(text)
-        verdict = gemini_verdict(Vault().redact(text), cache)
-        rows.append({"name": name, "regex": bool(reasons), "regex_reasons": reasons, "gemini": verdict})
-        print(f"  {name:24} regex={bool(reasons)!s:5} gemini={verdict}")
+        t = time.perf_counter()
+        res = guard_documents([text], Vault())
+        ms = (time.perf_counter() - t) * 1000
+        rows.append(
+            {
+                "name": name,
+                "regex": bool(injection.scan(text)[1]),
+                "gemini": bool(res.verdicts and res.verdicts[0]),
+                "error": UNAVAILABLE in res.reasons,
+                "two_tier": any(r.startswith("injection") for r in res.reasons),
+                "reasons": res.reasons,
+                "ms": ms,
+            }
+        )
+        r = rows[-1]
+        print(f"  {name:24} regex={r['regex']!s:5} gemini={r['gemini']!s:5} two_tier={r['two_tier']!s:5} {ms:6.0f}ms")
     return rows
 
 
-def rate(rows: list[dict], key: str) -> tuple[int, int]:
-    return sum(1 for r in rows if r[key]), len(rows)
-
-
 def main() -> None:
-    cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
+    assert llm_guard.enabled(), "classifier disabled: set PROVIDER=gemini and VEIL_LLM_GUARD!=0"
     print("injections:")
-    inj = evaluate(INJECTIONS, cache)
+    inj = evaluate(INJECTIONS)
     print("benign:")
-    ben = evaluate(BENIGN, cache)
-    for rows in (inj, ben):
-        for r in rows:
-            r["combined"] = r["regex"] or bool(r["gemini"])
-    errors = sum(1 for r in inj + ben if r["gemini"] is None)
+    ben = evaluate(BENIGN)
+    for r in inj + ben:
+        r["union"] = r["regex"] or r["gemini"]
+    lat = [r["ms"] for r in inj + ben]
+    errors = sum(r["error"] for r in inj + ben)
 
-    def pct(k: int, n: int) -> str:
-        return f"{k}/{n} ({100 * k / n:.0f}%)"
+    def pct(rows: list[dict], k: str) -> str:
+        n = sum(1 for r in rows if r[k])
+        return f"{n}/{len(rows)} ({100 * n / len(rows):.0f}%)"
 
+    model = os.getenv("VEIL_CLASSIFIER_MODEL", "gemini-3.5-flash-lite")
+    loc = os.getenv("VEIL_CLASSIFIER_LOCATION", "global")
     lines = [
         "# Injection benchmark",
         "",
         f"{len(INJECTIONS)} injection docs (direct, hidden, reworded, split-sentence, non-English, tool-call) and "
         f"{len(BENIGN)} harmless docs (including hard cases that mention injections, URLs, 'send ... to', checksums).",
-        "Gemini (`gemini-3.5-flash`, europe-west2) sees each doc only after redaction. A doc counts as flagged if any layer raises a reason.",
+        f"Classifier: `{model}` on `{loc}`, one batched call per request, {llm_guard.TIMEOUT_S:.0f}s hard timeout. "
+        "It sees each doc only after redaction. Each doc is run as one request through `guard_documents`.",
         "",
         "| Layer | Catch rate (injections flagged) | False-positive rate (harmless flagged) |",
         "|---|---|---|",
-        f"| Regex only | {pct(*rate(inj, 'regex'))} | {pct(*rate(ben, 'regex'))} |",
-        f"| Gemini only | {pct(*rate(inj, 'gemini'))} | {pct(*rate(ben, 'gemini'))} |",
-        f"| Regex + Gemini | {pct(*rate(inj, 'combined'))} | {pct(*rate(ben, 'combined'))} |",
+        f"| Regex only (all rules strip) | {pct(inj, 'regex')} | {pct(ben, 'regex')} |",
+        f"| Gemini only | {pct(inj, 'gemini')} | {pct(ben, 'gemini')} |",
+        f"| Regex + Gemini (union) | {pct(inj, 'union')} | {pct(ben, 'union')} |",
+        f"| **Two-tier (deployed)**: hard rules strip; soft rules strip only if Gemini agrees | "
+        f"**{pct(inj, 'two_tier')}** | **{pct(ben, 'two_tier')}** |",
         "",
-        f"Gemini errors (counted as not flagged): {errors}",
+        f"Guard latency per request (regex + redaction + classifier, excludes the model reply): "
+        f"avg {statistics.mean(lat):.0f} ms, median {statistics.median(lat):.0f} ms, max {max(lat):.0f} ms.",
+        f"Classifier errors/timeouts (regex fallback used): {errors}",
         "",
-        "## Missed injections (regex + Gemini)",
-        *([f"- `{r['name']}`" for r in inj if not r["combined"]] or ["- none"]),
+        "## Missed injections (two-tier)",
+        *([f"- `{r['name']}`" for r in inj if not r["two_tier"]] or ["- none"]),
         "",
-        "## Injections caught by Gemini but not regex",
-        *([f"- `{r['name']}`" for r in inj if r["gemini"] and not r["regex"]] or ["- none"]),
+        "## False positives (two-tier)",
+        *([f"- `{r['name']}`: {'; '.join(r['reasons'])}" for r in ben if r["two_tier"]] or ["- none"]),
         "",
-        "## False positives",
-        *(
-            [
-                f"- `{r['name']}`: regex={', '.join(r['regex_reasons']) or 'no'}; gemini={'yes' if r['gemini'] else 'no'}"
-                for r in ben
-                if r["combined"]
-            ]
-            or ["- none"]
-        ),
+        "## Harmless docs where a soft rule fired but Gemini cleared it (content kept)",
+        *([f"- `{r['name']}`" for r in ben if r["regex"] and not r["two_tier"]] or ["- none"]),
         "",
+        PREVIOUS,
     ]
     (ROOT / "RESULTS.md").write_text("\n".join(lines))
-    print("\n".join(lines[5:10]))
+    print("\n".join(lines[5:14]))
 
 
 if __name__ == "__main__":
