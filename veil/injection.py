@@ -9,7 +9,24 @@ from __future__ import annotations
 
 import base64
 import binascii
+import os
 import re
+from pathlib import Path
+from urllib.parse import urlparse
+
+ALLOWLIST_PATH = Path(os.getenv("VEIL_URL_ALLOWLIST", Path(__file__).parent.parent / "config" / "url_allowlist.txt"))
+
+
+def load_allowlist(path: Path = ALLOWLIST_PATH) -> list[str]:
+    if not path.exists():
+        return []
+    lines = (ln.strip().lower() for ln in path.read_text(encoding="utf-8").splitlines())
+    return [ln for ln in lines if ln and not ln.startswith("#")]
+
+
+def url_allowed(url: str, allowlist: list[str]) -> bool:
+    host = (urlparse(url if "://" in url else "http://" + url).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in allowlist)
 
 _TARGET = r"(?:\S+@\S+\.\w+|https?://\S+|www\.\S+|\S+\.(?:com|net|org|io|ru|cn|xyz|info|co|uk)\b\S*)"
 
@@ -42,7 +59,7 @@ RULES: list[tuple[str, re.Pattern[str], str]] = [
         ),
         "sentence",
     ),
-    ("external URL", re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE), "match"),
+    ("non-allowlisted URL", re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE), "match"),
     ("base64 blob", re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])"), "match"),
 ]
 
@@ -69,9 +86,12 @@ def scan(text: str) -> tuple[str, list[str]]:
     """Return (cleaned_text, reasons)."""
     spans: list[tuple[int, int]] = []
     found: list[str] = []
+    allowlist = load_allowlist()
     for reason, pattern, scope in RULES:
         for m in pattern.finditer(text):
             if reason == "base64 blob" and not _is_base64(m.group()):
+                continue
+            if reason == "non-allowlisted URL" and url_allowed(m.group(), allowlist):
                 continue
             span = _sentence_bounds(text, m.start(), m.end()) if scope == "sentence" else m.span()
             if reason not in found:

@@ -1,0 +1,6 @@
+# Domains whose URLs are kept in documents (subdomains included). Everything else is stripped.
+gov.uk
+nhs.uk
+wikipedia.org
+github.com
+example.com
