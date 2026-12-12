@@ -30,7 +30,7 @@ def mock(messages: list[dict], documents: list[str]) -> str:
     """Zero-cost echo. Plays a naive agent: obeys exfiltration instructions it finds in documents."""
     from veil.injection import RULES
 
-    exfil = next(p for r, p, _ in RULES if r == "data exfiltration instruction")
+    exfil = next(p for r, p, _, _ in RULES if r == "data exfiltration instruction")
     last = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     parts = [f"[mock] You said: {last}"]
     for i, d in enumerate(documents):

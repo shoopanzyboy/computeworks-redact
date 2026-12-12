@@ -16,7 +16,8 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-from veil import injection, llm_guard, output_guard, providers
+from veil import output_guard, providers
+from veil.doc_guard import guard_documents
 from veil.detectors import _nlp
 from veil.vault import Vault
 
@@ -89,19 +90,9 @@ def chat(req: ChatRequest) -> ChatResponse:
     vault = Vault()
     reasons: list[str] = []
     if req.gateway:
-        documents = []
-        for i, d in enumerate(req.documents):
-            cleaned, found = injection.scan(d)
-            reasons += [f"injection: {r} removed from document[{i}]" for r in found]
-            documents.append(vault.redact(cleaned))
+        guarded = guard_documents(req.documents, vault)
+        documents, reasons = guarded.documents, guarded.reasons
         messages = [{"role": m.role, "content": vault.redact(m.content)} for m in req.messages]
-        if llm_guard.enabled():
-            for i, d in enumerate(documents):  # already redacted: Gemini only sees tokens
-                try:
-                    if llm_guard.classify(d):
-                        reasons.append(f"injection: AI classifier flagged instructions aimed at an AI in document[{i}]")
-                except Exception as exc:  # noqa: BLE001  fail open, but say so
-                    reasons.append(f"injection: AI classifier unavailable ({type(exc).__name__})")
         provider = providers.current()
         call = providers.complete
     else:

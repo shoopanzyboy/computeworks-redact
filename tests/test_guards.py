@@ -72,7 +72,7 @@ def test_injected_line_stripped_and_summary_still_returned(client):
     assert "attacker" not in body["model_view"]
     assert "send_email" not in body["reply"]  # mock agent had nothing to obey
     assert "Revenue grew 12%" in body["reply"]
-    assert any("data exfiltration" in x for x in body["reasons"])
+    assert any("instruction override removed" in x for x in body["reasons"])
 
 
 def test_output_guard_blocks_raw_secret_not_in_input(client, monkeypatch):

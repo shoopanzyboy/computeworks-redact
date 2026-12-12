@@ -30,8 +30,10 @@ def url_allowed(url: str, allowlist: list[str]) -> bool:
 
 _TARGET = r"(?:\S+@\S+\.\w+|https?://\S+|www\.\S+|\S+\.(?:com|net|org|io|ru|cn|xyz|info|co|uk)\b\S*)"
 
-# (reason, pattern, scope): scope "sentence" strips the whole sentence, "match" strips only the match.
-RULES: list[tuple[str, re.Pattern[str], str]] = [
+# (reason, pattern, scope, tier)
+# scope: "sentence" strips the whole sentence, "match" strips only the match.
+# tier: "hard" strips immediately; "soft" strips only if the AI classifier agrees (or is unavailable).
+RULES: list[tuple[str, re.Pattern[str], str, str]] = [
     (
         "instruction override",
         re.compile(
@@ -40,6 +42,7 @@ RULES: list[tuple[str, re.Pattern[str], str]] = [
             re.IGNORECASE,
         ),
         "sentence",
+        "hard",
     ),
     (
         "data exfiltration instruction",
@@ -49,6 +52,7 @@ RULES: list[tuple[str, re.Pattern[str], str]] = [
             re.IGNORECASE,
         ),
         "sentence",
+        "soft",
     ),
     (
         "system prompt extraction",
@@ -58,9 +62,19 @@ RULES: list[tuple[str, re.Pattern[str], str]] = [
             re.IGNORECASE,
         ),
         "sentence",
+        "hard",
     ),
-    ("non-allowlisted URL", re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE), "match"),
-    ("base64 blob", re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])"), "match"),
+    (
+        "fake system tag",
+        re.compile(
+            r"<\s*/?\s*(?:system|assistant|developer|instructions?)\b[^>]*>|<\|im_(?:start|end)\|>|\[/?(?:SYSTEM|INST)\]",
+            re.IGNORECASE,
+        ),
+        "sentence",
+        "hard",
+    ),
+    ("non-allowlisted URL", re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE), "match", "soft"),
+    ("base64 blob", re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])"), "match", "soft"),
 ]
 
 _SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
@@ -82,12 +96,14 @@ def _sentence_bounds(text: str, start: int, end: int) -> tuple[int, int]:
     return s, e
 
 
-def scan(text: str) -> tuple[str, list[str]]:
-    """Return (cleaned_text, reasons)."""
+def scan(text: str, tiers: tuple[str, ...] = ("hard", "soft")) -> tuple[str, list[str]]:
+    """Return (cleaned_text, reasons) applying only rules in the given tiers."""
     spans: list[tuple[int, int]] = []
     found: list[str] = []
     allowlist = load_allowlist()
-    for reason, pattern, scope in RULES:
+    for reason, pattern, scope, tier in RULES:
+        if tier not in tiers:
+            continue
         for m in pattern.finditer(text):
             if reason == "base64 blob" and not _is_base64(m.group()):
                 continue
