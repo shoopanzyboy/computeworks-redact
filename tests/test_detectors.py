@@ -10,11 +10,11 @@ GHP = "ghp_" + "x" * 36
 
 
 def types(text: str) -> list[str]:
-    return [d.type for d in detect(text, TERMS)]
+    return [d.type for d in detect(text, TERMS, ner=False)]
 
 
 def values(text: str) -> list[str]:
-    return [d.value for d in detect(text, TERMS)]
+    return [d.value for d in detect(text, TERMS, ner=False)]
 
 
 @pytest.mark.parametrize("email", ["jane.doe@example.com", "a+b@mail.co.uk"])

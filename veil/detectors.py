@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 TERMS_PATH = Path(os.getenv("VEIL_TERMS_PATH", Path(__file__).parent.parent / "config" / "sensitive_terms.txt"))
@@ -84,7 +85,23 @@ def load_terms(path: Path = TERMS_PATH) -> list[str]:
     return [ln for ln in lines if ln and not ln.startswith("#")]
 
 
-def detect(text: str, terms: list[str] | None = None) -> list[Detection]:
+@lru_cache(maxsize=1)
+def _nlp():
+    import spacy  # local model only: names never leave the machine for detection
+
+    return spacy.load("en_core_web_sm", disable=["lemmatizer"])
+
+
+def detect_names(text: str) -> list[Detection]:
+    """PERSON entities from the local spaCy model."""
+    return [
+        Detection("NAME", e.start_char, e.end_char, e.text)
+        for e in _nlp()(text).ents
+        if e.label_ == "PERSON" and len(e.text.strip()) > 1
+    ]
+
+
+def detect(text: str, terms: list[str] | None = None, ner: bool = True) -> list[Detection]:
     """Return non-overlapping detections, sorted by position."""
     if terms is None:
         terms = load_terms()
@@ -96,6 +113,8 @@ def detect(text: str, terms: list[str] | None = None) -> list[Detection]:
     for term in sorted(terms, key=len, reverse=True):
         for m in re.finditer(rf"(?<!\w){re.escape(term)}(?!\w)", text, re.IGNORECASE):
             candidates.append(Detection("CLIENT", m.start(), m.end(), m.group()))
+    if ner:
+        candidates.extend(detect_names(text))
 
     taken: list[Detection] = []
     for c in candidates:  # priority order: first claim wins

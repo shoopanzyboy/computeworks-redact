@@ -4,15 +4,20 @@ version = "0.1.0"
 description = "Redaction gateway in front of an LLM"
 requires-python = ">=3.11"
 dependencies = [
+    "en-core-web-sm",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "python-dotenv>=1.2.4",
+    "spacy>=3.8.21",
     "uvicorn[standard]>=0.56.0",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [dependency-groups]
 dev = [
