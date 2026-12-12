@@ -1,0 +1,3 @@
+# Emails allowed to appear raw in model replies: a full address or a domain (subdomains included).
+northwind.example
+support@example.com
