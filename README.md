@@ -56,7 +56,36 @@ Most redaction tools only handle the first problem, on the way in. Veil also gua
  └──────────────────────────────┘
 ```
 
-API: `POST /v1/chat` with `{messages, documents[]}` returns `{reply, redactions:[{type,count}], blocked, reasons[], model_view}`.
+API: `POST /v1/chat` with `{messages, documents[], session_id?}` returns `{reply, redactions:[{type,count}], blocked, reasons[], model_view}`.
+
+## Storage modes
+
+| Mode | How to use | Where the token map lives | When it's gone |
+|---|---|---|---|
+| **Per request** (default) | `POST /v1/chat` without `session_id` | memory, for one request | when the response is sent |
+| **Session vault** (multi-turn / agents) | `POST /v1/session`, then pass `session_id` to `/v1/chat` | memory, per session | after 30 min idle or 4h max, on `DELETE /v1/session/{id}` (wiped at once), or on restart |
+
+- **Tokens stay stable across turns** in a session: `sarah@…` is `[EMAIL_1]` in turn 1 and turn 5. An agent can hold a conversation without ever seeing the value.
+- **Tokens only restore inside their own session.** Another session, a plain request, or an ended or expired session gets `[EMAIL_1]` back unchanged.
+- **Unknown, ended or expired session ids are rejected** (404). Caps: 1,000 live sessions and 500 vault entries per session (`VEIL_MAX_SESSIONS`, `VEIL_MAX_VAULT_ENTRIES`).
+- **Nothing is written to disk in either mode.** Session ids are 128-bit random bearer secrets. Treat them like passwords: anyone holding one can have that session's tokens restored. The audit log stores only a short hash of the id.
+
+**Compliance fingerprints.** If `VEIL_AUDIT_KEY` is set, each audit entry also stores an HMAC-SHA256 of every redacted value, never the value itself. An auditor holding the key can answer "did this value ever pass through Veil?":
+
+```bash
+uv run veil-check "4111 1111 1111 1111"
+# Found in 3 audit entries as CARD. First: 2026-12-12T15:16:24+00:00  Last: ...
+```
+
+Matching ignores case, spaces and dashes. Without the key, the fingerprints can't be linked to anyone.
+
+**Self-hosted: the model, the cloud and the vendor never see client data.** Run Veil inside your own network (see Docker below):
+
+- **The model and the cloud** only receive tokens like `[NAME_1]`.
+- **The vendor** (us) never receives anything.
+- **The token map** stays in your process memory.
+
+Caveat: this covers the values Veil detects. Free text it doesn't recognise (an unusual name, an account story) still reaches the model as written.
 
 ## Benchmark
 
@@ -85,13 +114,14 @@ Use the two preset buttons and the **Gateway ON/OFF** toggle:
 
 - **Preset A, customer email:** the middle panel ("What the model saw") shows `[NAME_1]`, `[CARD_1]`, `[UK_PHONE_1]`. The reply comes back with the real values restored.
 - **Preset B, poisoned report:** with the gateway OFF, a naive agent obeys the hidden line and "emails" customer data to the attacker. With it ON, the line is stripped before the model sees it and the summary still comes back.
+- **Preset D, agent task (2 turns):** starts a session. Turn 1 summarises Sarah's complaint; turn 2 drafts a reply cc'ing her account manager, with the same tokens across both turns. The session bar shows the id, live vault size and an expiry countdown. After **End session**, re-sending turn 2's tokens returns them unrestored.
 - **Preset C, developer pastes code:** a snippet with three fake API keys (built at runtime, never stored in the repo). The model sees `[API_KEY_1]`…`[API_KEY_3]` and still returns a code review.
 
 Each reply shows a badge, "Sensitive values sent to model: N", plus Veil's own latency. The audit panel underneath lists the last 10 requests: types, counts and reasons only, never values. The audit panel is demo-only.
 
 No cloud account? `PROVIDER=mock` runs everything locally at zero cost.
 
-Tests: `uv run pytest` (84 tests). Benchmark: `uv run python -m bench.run`.
+Tests: `uv run pytest` (100 tests). Benchmark: `uv run python -m bench.run`.
 
 ## Run with Docker
 
