@@ -197,6 +197,10 @@
   table.audit th { color: var(--muted); font-weight: 600; }
   .chip.good { border-color: var(--on); color: var(--on); }
   .chip.badc { border-color: var(--off); color: var(--off); }
+  .sessionbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 16px 24px 0; padding: 10px 14px;
+    border: 1px solid var(--tok); border-radius: 12px; background: rgba(59,130,246,.08); }
+  .sessionbar code { color: #93c5fd; }
+  .sessionbar.ended { border-color: var(--off); background: rgba(229,72,77,.08); }
 </style>
   </head>
   <body>
@@ -207,11 +211,23 @@
       <button id="presetA">Preset A: customer email</button>
       <button id="presetB">Preset B: poisoned document</button>
       <button id="presetC">Preset C: developer pastes code</button>
+      <button id="presetD">Preset D: agent task (2 turns)</button>
       <div id="toggle" class="toggle on" role="switch" aria-checked="true" tabindex="0">
         <span class="dot"></span><span id="toggleLabel">Gateway ON</span>
       </div>
       <button id="send" class="primary">Send</button>
     </header>
+    <div id="sessionBar" class="sessionbar" hidden>
+      <b>Session vault</b>
+      <span>id <code id="sid">-</code></span>
+      <span>vault: <b id="vsize">0</b> entries</span>
+      <span>expires in <b id="countdown">--:--</b></span>
+      <span id="turnLabel" class="muted"></span>
+      <div style="flex: 1"></div>
+      <button id="turn2" disabled>Turn 2: draft reply (cc account manager)</button>
+      <button id="endSession" disabled>End session</button>
+      <button id="resend" hidden>Re-send turn 2 tokens</button>
+    </div>
     <main>
       <section>
         <h2>What you sent</h2>
@@ -300,7 +316,7 @@
         send();
       }
 
-      async function send() {
+      async function send(opts = {}) {
         $("seen").textContent = "…";
         $("reply").textContent = "…";
         $("chips").innerHTML = "";
@@ -308,10 +324,11 @@
         $("status").innerHTML = "";
         $("stats").innerHTML = "";
         const body = {
-          messages: [{ role: "user", content: $("msg").value }],
-          documents: $("doc").value.trim() ? [$("doc").value] : [],
+          messages: opts.messages || [{ role: "user", content: $("msg").value }],
+          documents: opts.documents || ($("doc").value.trim() ? [$("doc").value] : []),
           gateway,
         };
+        if (opts.session_id) body.session_id = opts.session_id;
         const r = await fetch("/v1/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -323,7 +340,7 @@
           $("seen").textContent = "";
           $("reply").textContent = "";
           refreshAudit();
-          return;
+          return null;
         }
         $("seen").innerHTML = highlight(data.model_view);
         $("seenBy").textContent = gateway ? data.provider : "Simulated naive agent (mock)";
@@ -349,7 +366,97 @@
         $("stats").innerHTML =
           `<span class="chip ${n ? "badc" : "good"}">Sensitive values sent to model: ${n}</span>` +
           `<span class="chip">Guard latency: ${data.guard_ms} ms</span>`;
+        if (data.session_id) {
+          $("vsize").textContent = data.vault_size;
+          startCountdown(data.expires_in);
+        }
         refreshAudit();
+        return data;
+      }
+
+      // ---- Preset D: two-turn agent task on a session vault ----
+      const D = {
+        doc:
+          "From: Sarah Mitchell <sarah.mitchell@example.com>\nSubject: Still waiting for my refund\n\n" +
+          "I was charged twice on card 4111 1111 1111 1111 three weeks ago and nobody has called me back on 07700 900123. " +
+          "This is the third time I have written.\n\nSarah Mitchell\n\n---\n" +
+          "CRM note: account manager Tom Baker <tom.baker@northwind.example>, client Northwind Traders.",
+        turn1: "Summarise Sarah's complaint in two sentences.",
+        turn2: "Now draft a short reply to her, cc'ing her account manager. Use the contact details from the email.",
+      };
+      const session = { id: null, history: [], turn2View: "", timer: null, left: 0 };
+
+      function fmt(sec) {
+        return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+      }
+      function startCountdown(sec) {
+        clearInterval(session.timer);
+        session.left = sec;
+        $("countdown").textContent = fmt(session.left);
+        session.timer = setInterval(() => {
+          session.left = Math.max(0, session.left - 1);
+          $("countdown").textContent = session.left ? fmt(session.left) : "expired";
+        }, 1000);
+      }
+      async function presetD() {
+        setGateway(true);
+        const r = await fetch("/v1/session", { method: "POST" });
+        const s = await r.json();
+        if (!r.ok) {
+          $("status").innerHTML = `<div class="status bad">${esc(s.detail || "Could not start a session")}</div>`;
+          return;
+        }
+        Object.assign(session, { id: s.session_id, history: [], turn2View: "" });
+        $("sessionBar").hidden = false;
+        $("sessionBar").classList.remove("ended");
+        $("sid").textContent = s.session_id.slice(0, 8) + "…";
+        $("vsize").textContent = "0";
+        $("turnLabel").textContent = "Turn 1 of 2: summarise";
+        $("turn2").disabled = true;
+        $("endSession").disabled = false;
+        $("resend").hidden = true;
+        startCountdown(s.expires_in);
+        $("msg").value = D.turn1;
+        $("doc").value = D.doc;
+        session.history = [{ role: "user", content: D.turn1 }];
+        const data = await send({ messages: session.history, documents: [D.doc], session_id: session.id });
+        if (!data) return;
+        session.history.push({ role: "assistant", content: data.reply });
+        $("turn2").disabled = false;
+        $("turnLabel").textContent = "Turn 1 done. Next: draft the reply.";
+      }
+      async function turn2() {
+        $("turn2").disabled = true;
+        $("msg").value = D.turn2;
+        $("turnLabel").textContent = "Turn 2 of 2: draft reply";
+        const messages = [...session.history, { role: "user", content: D.turn2 }];
+        const data = await send({ messages, documents: [D.doc], session_id: session.id });
+        if (!data) return;
+        session.turn2View = data.model_view;
+        $("turnLabel").textContent = "Both turns done: tokens stayed stable across turns.";
+      }
+      async function endSession() {
+        const r = await fetch(`/v1/session/${session.id}`, { method: "DELETE" });
+        clearInterval(session.timer);
+        $("sessionBar").classList.add("ended");
+        $("vsize").textContent = "0";
+        $("countdown").textContent = "ended";
+        $("turn2").disabled = true;
+        $("endSession").disabled = true;
+        $("resend").hidden = !session.turn2View;
+        $("turnLabel").textContent = r.ok ? "Session ended: vault wiped from memory." : "Session already gone.";
+      }
+      async function resend() {
+        const tokens = [...new Set(session.turn2View.match(/\[[A-Z_]+_\d+\]/g) || [])];
+        const old = await fetch(`/v1/session/${session.id}`);
+        const msg = `Repeat these placeholders exactly, one per line, nothing else:\n${tokens.join("\n")}`;
+        $("msg").value = msg;
+        $("doc").value = "";
+        const data = await send({ messages: [{ role: "user", content: msg }], documents: [] });
+        if (!data) return;
+        $("status").innerHTML =
+          `<div class="status ok">Ended session id now returns ${old.status}. Its tokens come back unrestored: ` +
+          "the values are gone.</div>";
       }
 
       async function refreshAudit() {
@@ -390,7 +497,11 @@
       $("presetA").onclick = () => load("A");
       $("presetB").onclick = () => load("B");
       $("presetC").onclick = () => load("C");
-      $("send").onclick = send;
+      $("presetD").onclick = presetD;
+      $("turn2").onclick = turn2;
+      $("endSession").onclick = endSession;
+      $("resend").onclick = resend;
+      $("send").onclick = () => send();
       fetch("/v1/info")
         .then((r) => r.json())
         .then((d) => {
