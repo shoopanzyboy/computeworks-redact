@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -15,10 +16,18 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-from veil import injection, output_guard, providers
+from veil import injection, llm_guard, output_guard, providers
+from veil.detectors import _nlp
 from veil.vault import Vault
 
-app = FastAPI(title="Veil")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _nlp()  # preload spaCy so the first request isn't slow
+    yield
+
+
+app = FastAPI(title="Veil", lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 
 
@@ -44,6 +53,7 @@ class ChatResponse(BaseModel):
     blocked: bool
     reasons: list[str]
     model_view: str = ""  # exactly what the model received
+    provider: str = ""
 
 
 def audit(entry: dict) -> None:
@@ -85,14 +95,24 @@ def chat(req: ChatRequest) -> ChatResponse:
             reasons += [f"injection: {r} removed from document[{i}]" for r in found]
             documents.append(vault.redact(cleaned))
         messages = [{"role": m.role, "content": vault.redact(m.content)} for m in req.messages]
+        if llm_guard.enabled():
+            for i, d in enumerate(documents):  # already redacted: Gemini only sees tokens
+                try:
+                    if llm_guard.classify(d):
+                        reasons.append(f"injection: AI classifier flagged instructions aimed at an AI in document[{i}]")
+                except Exception as exc:  # noqa: BLE001  fail open, but say so
+                    reasons.append(f"injection: AI classifier unavailable ({type(exc).__name__})")
+        provider = providers.current()
+        call = providers.complete
     else:
         documents = list(req.documents)
         messages = [{"role": m.role, "content": m.content} for m in req.messages]
+        provider = "mock (simulated naive agent)"  # real models tend to ignore crude injections
+        call = providers.mock
 
-    provider = providers.current()
     base = {"provider": provider, "gateway": req.gateway}
     try:
-        raw_reply = providers.complete(messages, documents)
+        raw_reply = call(messages, documents)
     except Exception as exc:  # noqa: BLE001  do not echo provider errors: they may contain request data
         audit({**base, "redactions": vault.summary(), "blocked": False, "reasons": reasons,
                "error": type(exc).__name__})
@@ -116,4 +136,5 @@ def chat(req: ChatRequest) -> ChatResponse:
         blocked=blocked,
         reasons=reasons,
         model_view=_render(messages, documents),
+        provider=provider,
     )

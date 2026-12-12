@@ -64,11 +64,14 @@ def claude(messages: list[dict], documents: list[str]) -> str:
 def _vertex_client():
     """Vertex AI via Application Default Credentials. No API key."""
     from google import genai
+    from google.genai import types
 
+    retry = types.HttpRetryOptions(attempts=6, initial_delay=2.0, max_delay=30.0, http_status_codes=[429, 500, 503])
     return genai.Client(
         vertexai=True,
         project=os.environ["GOOGLE_CLOUD_PROJECT"],
         location=os.getenv("GOOGLE_CLOUD_LOCATION", "europe-west2"),
+        http_options=types.HttpOptions(retry_options=retry),
     )
 
 

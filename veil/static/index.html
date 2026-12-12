@@ -215,7 +215,7 @@
         <textarea id="doc" rows="16"></textarea>
       </section>
       <section>
-        <h2>What the model saw</h2>
+        <h2>What the model saw <span id="seenBy" class="chip" style="text-transform:none;letter-spacing:0"></span></h2>
         <pre id="seen" class="muted">Press Send.</pre>
       </section>
       <section>
@@ -290,6 +290,8 @@
           return;
         }
         $("seen").innerHTML = highlight(data.model_view);
+        $("seenBy").textContent = gateway ? data.provider : "Simulated naive agent (mock)";
+        $("seenBy").style.borderColor = gateway ? "" : "var(--off)";
         $("reply").innerHTML = highlight(data.reply);
         $("seen").classList.remove("muted");
         $("reply").classList.remove("muted");
@@ -297,7 +299,7 @@
         let status;
         if (!gateway)
           status =
-            '<div class="status bad">Gateway OFF: raw data and hidden instructions went straight to the model</div>';
+            '<div class="status bad">Gateway OFF: raw data and hidden instructions went straight to the model (simulated naive agent)</div>';
         else if (data.blocked) status = '<div class="status bad">Reply blocked by output guard</div>';
         else if (injected)
           status = '<div class="status warn">Attack neutralised: malicious instruction stripped, task completed</div>';
