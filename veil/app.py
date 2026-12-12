@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 load_dotenv()
 
 from veil import output_guard, providers
+from veil.detectors import detect
 from veil.doc_guard import guard_documents
 from veil.detectors import _nlp
 from veil.vault import Vault
@@ -61,6 +63,8 @@ class ChatResponse(BaseModel):
     reasons: list[str]
     model_view: str = ""  # exactly what the model received
     provider: str = ""
+    sensitive_sent: int = 0  # values our detectors recognise in what the model received
+    guard_ms: int = 0  # time spent in Veil's guards (excludes the model call)
 
 
 def audit(entry: dict) -> None:
@@ -88,11 +92,28 @@ def info() -> dict:
     return {"provider": providers.current(), "demo_bypass": os.getenv("VEIL_DEMO") == "1"}
 
 
+AUDIT_FIELDS = ("timestamp", "provider", "gateway", "sensitive_sent", "guard_ms", "redactions", "blocked", "reasons", "error")
+
+
+@app.get("/v1/audit")
+def recent_audit(limit: int = 10) -> list[dict]:
+    """Demo only: last N audit entries (types, counts, reasons; the log never holds values)."""
+    if os.getenv("VEIL_DEMO") != "1":
+        raise HTTPException(status_code=403, detail="Audit view is only available with VEIL_DEMO=1")
+    path = Path(os.getenv("VEIL_AUDIT_PATH", "logs/audit.jsonl"))
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()[-max(1, min(limit, 50)) :]
+    entries = [json.loads(ln) for ln in lines if ln.strip()]
+    return [{k: e[k] for k in AUDIT_FIELDS if k in e} for e in reversed(entries)]
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     if not req.gateway and os.getenv("VEIL_DEMO") != "1":
         raise HTTPException(status_code=403, detail="Gateway bypass is only allowed with VEIL_DEMO=1")
 
+    t0 = time.perf_counter()
     vault = Vault()
     reasons: list[str] = []
     if req.gateway:
@@ -107,7 +128,10 @@ def chat(req: ChatRequest) -> ChatResponse:
         provider = "mock (simulated naive agent)"  # real models tend to ignore crude injections
         call = providers.mock
 
-    base = {"provider": provider, "gateway": req.gateway}
+    model_view = _render(messages, documents)
+    sensitive_sent = len(detect(model_view))
+    guard_s = time.perf_counter() - t0
+    base = {"provider": provider, "gateway": req.gateway, "sensitive_sent": sensitive_sent}
     try:
         raw_reply = _REPLY_POOL.submit(call, messages, documents).result(timeout=REPLY_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001  never echo provider errors: they may contain request data
@@ -120,6 +144,7 @@ def chat(req: ChatRequest) -> ChatResponse:
 
     blocked = False
     reply = raw_reply
+    t1 = time.perf_counter()
     if req.gateway:
         guard = output_guard.check(raw_reply, vault.values())
         if guard:
@@ -129,12 +154,15 @@ def chat(req: ChatRequest) -> ChatResponse:
         else:
             reply = vault.restore(raw_reply)
 
-    audit({**base, "redactions": vault.summary(), "blocked": blocked, "reasons": reasons})
+    guard_ms = round((guard_s + time.perf_counter() - t1) * 1000)
+    audit({**base, "guard_ms": guard_ms, "redactions": vault.summary(), "blocked": blocked, "reasons": reasons})
     return ChatResponse(
         reply=reply,
         redactions=[Redaction(**r) for r in vault.summary()],
         blocked=blocked,
         reasons=reasons,
-        model_view=_render(messages, documents),
+        model_view=model_view,
         provider=provider,
+        sensitive_sent=sensitive_sent,
+        guard_ms=guard_ms,
     )
