@@ -1,0 +1,4 @@
+# Client names to redact (one per line, case-insensitive)
+Northwind Traders
+Globex Corporation
+Initech
