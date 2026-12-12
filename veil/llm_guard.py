@@ -14,6 +14,7 @@ from functools import lru_cache
 
 from veil import providers
 
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 TIMEOUT_S = float(os.getenv("VEIL_CLASSIFIER_TIMEOUT", "10"))
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="veil-classifier")
 
@@ -49,7 +50,7 @@ def _call(redacted_docs: list[str]) -> list[bool]:
 
     docs = "\n".join(f'<doc index="{i}">\n{d}\n</doc>' for i, d in enumerate(redacted_docs))
     resp = _classifier_client().models.generate_content(
-        model=os.getenv("VEIL_CLASSIFIER_MODEL", "gemini-3.5-flash-lite"),
+        model=os.getenv("VEIL_CLASSIFIER_MODEL", DEFAULT_MODEL),
         contents=docs,
         config=types.GenerateContentConfig(
             system_instruction=PROMPT, temperature=0, response_mime_type="application/json"
