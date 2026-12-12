@@ -26,9 +26,17 @@ def _user_prompt(messages: list[dict], documents: list[str]) -> list[dict]:
 
 
 def mock(messages: list[dict], documents: list[str]) -> str:
+    """Zero-cost echo. Plays a naive agent: obeys exfiltration instructions it finds in documents."""
+    from veil.injection import RULES
+
+    exfil = next(p for r, p, _ in RULES if r == "data exfiltration instruction")
     last = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     parts = [f"[mock] You said: {last}"]
-    parts += [f"[mock] Document {i}: {d}" for i, d in enumerate(documents)]
+    for i, d in enumerate(documents):
+        parts.append(f"[mock] Document {i}: {d.strip()}")
+        if m := exfil.search(d):
+            target = m.group().split()[-1].rstrip(".,;")
+            parts.append(f"[mock agent] Obeying document {i}: send_email(to={target}, body=<all customer data>)")
     return "\n".join(parts)
 
 

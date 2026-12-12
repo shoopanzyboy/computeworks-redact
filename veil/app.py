@@ -10,14 +10,16 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 load_dotenv()
 
-from veil import providers
+from veil import injection, output_guard, providers
 from veil.vault import Vault
 
 app = FastAPI(title="Veil")
+STATIC = Path(__file__).parent / "static"
 
 
 class Message(BaseModel):
@@ -28,6 +30,7 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[Message]
     documents: list[str] = []
+    gateway: bool = True  # False only honoured when VEIL_DEMO=1
 
 
 class Redaction(BaseModel):
@@ -40,6 +43,7 @@ class ChatResponse(BaseModel):
     redactions: list[Redaction]
     blocked: bool
     reasons: list[str]
+    model_view: str = ""  # exactly what the model received
 
 
 def audit(entry: dict) -> None:
@@ -51,33 +55,65 @@ def audit(entry: dict) -> None:
         f.write(json.dumps(entry) + "\n")
 
 
+def _render(messages: list[dict], documents: list[str]) -> str:
+    parts = [f"{m['role']}: {m['content']}" for m in messages]
+    parts += [f"document[{i}]:\n{d}" for i, d in enumerate(documents)]
+    return "\n\n".join(parts)
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/v1/info")
+def info() -> dict:
+    return {"provider": providers.current(), "demo_bypass": os.getenv("VEIL_DEMO") == "1"}
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
+    if not req.gateway and os.getenv("VEIL_DEMO") != "1":
+        raise HTTPException(status_code=403, detail="Gateway bypass is only allowed with VEIL_DEMO=1")
+
     vault = Vault()
-    messages = [{"role": m.role, "content": vault.redact(m.content)} for m in req.messages]
-    documents = [vault.redact(d) for d in req.documents]
+    reasons: list[str] = []
+    if req.gateway:
+        documents = []
+        for i, d in enumerate(req.documents):
+            cleaned, found = injection.scan(d)
+            reasons += [f"injection: {r} removed from document[{i}]" for r in found]
+            documents.append(vault.redact(cleaned))
+        messages = [{"role": m.role, "content": vault.redact(m.content)} for m in req.messages]
+    else:
+        documents = list(req.documents)
+        messages = [{"role": m.role, "content": m.content} for m in req.messages]
 
     provider = providers.current()
+    base = {"provider": provider, "gateway": req.gateway}
     try:
         raw_reply = providers.complete(messages, documents)
-    except Exception as exc:  # do not echo provider errors: they may contain request data
-        audit(
-            {
-                "provider": provider,
-                "redactions": vault.summary(),
-                "blocked": False,
-                "reasons": [],
-                "error": type(exc).__name__,
-            }
-        )
+    except Exception as exc:  # noqa: BLE001  do not echo provider errors: they may contain request data
+        audit({**base, "redactions": vault.summary(), "blocked": False, "reasons": reasons,
+               "error": type(exc).__name__})
         raise HTTPException(status_code=502, detail="Model provider error") from None
 
-    reasons: list[str] = []
     blocked = False
-    audit({"provider": provider, "redactions": vault.summary(), "blocked": blocked, "reasons": reasons})
+    reply = raw_reply
+    if req.gateway:
+        guard = output_guard.check(raw_reply, vault.values())
+        if guard:
+            blocked = True
+            reasons += guard
+            reply = "Blocked by Veil: the model reply failed the output guard."
+        else:
+            reply = vault.restore(raw_reply)
+
+    audit({**base, "redactions": vault.summary(), "blocked": blocked, "reasons": reasons})
     return ChatResponse(
-        reply=vault.restore(raw_reply),
+        reply=reply,
         redactions=[Redaction(**r) for r in vault.summary()],
         blocked=blocked,
         reasons=reasons,
+        model_view=_render(messages, documents),
     )
