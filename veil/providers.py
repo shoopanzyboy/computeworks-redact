@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 
 import httpx
 
@@ -59,21 +60,31 @@ def claude(messages: list[dict], documents: list[str]) -> str:
     return "".join(b.get("text", "") for b in r.json()["content"])
 
 
+@lru_cache(maxsize=1)
+def _vertex_client():
+    """Vertex AI via Application Default Credentials. No API key."""
+    from google import genai
+
+    return genai.Client(
+        vertexai=True,
+        project=os.environ["GOOGLE_CLOUD_PROJECT"],
+        location=os.getenv("GOOGLE_CLOUD_LOCATION", "europe-west2"),
+    )
+
+
 def gemini(messages: list[dict], documents: list[str]) -> str:
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+    from google.genai import types
+
     contents = [
-        {"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+        types.Content(role="model" if m["role"] == "assistant" else "user", parts=[types.Part(text=m["content"])])
         for m in _user_prompt(messages, documents)
     ]
-    r = httpx.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
-        json={"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents},
-        timeout=TIMEOUT,
+    resp = _vertex_client().models.generate_content(
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash"),
+        contents=contents,
+        config=types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=1024),
     )
-    r.raise_for_status()
-    parts = r.json()["candidates"][0]["content"]["parts"]
-    return "".join(p.get("text", "") for p in parts)
+    return resp.text or ""
 
 
 PROVIDERS = {"mock": mock, "claude": claude, "gemini": gemini}

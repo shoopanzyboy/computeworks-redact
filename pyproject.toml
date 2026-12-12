@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "en-core-web-sm",
     "fastapi>=0.168.0",
+    "google-genai>=3.9.0",
     "httpx>=0.29.0",
     "python-dotenv>=1.2.4",
     "spacy>=3.8.21",
