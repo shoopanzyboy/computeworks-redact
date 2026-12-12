@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +32,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Veil", lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
+REPLY_TIMEOUT_S = float(os.getenv("VEIL_REPLY_TIMEOUT", "20"))
+_REPLY_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="veil-reply")
+TIMEOUT_MSG = "The model took too long to respond. Nothing was lost; please try again."
+UNAVAILABLE_MSG = "The model is unavailable right now. Please try again in a moment."
 
 
 class Message(BaseModel):
@@ -103,11 +109,14 @@ def chat(req: ChatRequest) -> ChatResponse:
 
     base = {"provider": provider, "gateway": req.gateway}
     try:
-        raw_reply = call(messages, documents)
-    except Exception as exc:  # noqa: BLE001  do not echo provider errors: they may contain request data
+        raw_reply = _REPLY_POOL.submit(call, messages, documents).result(timeout=REPLY_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001  never echo provider errors: they may contain request data
+        timed_out = isinstance(exc, FuturesTimeout)
         audit({**base, "redactions": vault.summary(), "blocked": False, "reasons": reasons,
-               "error": type(exc).__name__})
-        raise HTTPException(status_code=502, detail="Model provider error") from None
+               "error": "timeout" if timed_out else type(exc).__name__})
+        if timed_out:
+            raise HTTPException(status_code=504, detail=TIMEOUT_MSG) from None
+        raise HTTPException(status_code=502, detail=UNAVAILABLE_MSG) from None
 
     blocked = False
     reply = raw_reply

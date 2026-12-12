@@ -66,12 +66,13 @@ def _vertex_client():
     from google import genai
     from google.genai import types
 
-    retry = types.HttpRetryOptions(attempts=6, initial_delay=2.0, max_delay=30.0, http_status_codes=[429, 500, 503])
+    # max 2 retries; the gateway also caps the whole reply at VEIL_REPLY_TIMEOUT (20s)
+    retry = types.HttpRetryOptions(attempts=3, initial_delay=1.0, max_delay=4.0, http_status_codes=[429, 500, 503])
     return genai.Client(
         vertexai=True,
         project=os.environ["GOOGLE_CLOUD_PROJECT"],
         location=os.getenv("GOOGLE_CLOUD_LOCATION", "europe-west2"),
-        http_options=types.HttpOptions(retry_options=retry),
+        http_options=types.HttpOptions(timeout=15_000, retry_options=retry),
     )
 
 

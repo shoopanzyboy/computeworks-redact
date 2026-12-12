@@ -64,3 +64,20 @@ def test_provider_error_is_502_without_details(client, monkeypatch):
     r = c.post("/v1/chat", json={"messages": [{"role": "user", "content": "hi jane@example.com"}]})
     assert r.status_code == 502
     assert "jane" not in r.text
+
+
+def test_slow_provider_gets_clean_504(client, monkeypatch):
+    import time
+
+    from veil import app as app_module
+
+    c, audit_path = client
+    monkeypatch.setattr(app_module, "REPLY_TIMEOUT_S", 0.2)
+    monkeypatch.setitem(providers.PROVIDERS, "mock", lambda m, d: time.sleep(1) or "late")
+    t = time.time()
+    r = c.post("/v1/chat", json={"messages": [{"role": "user", "content": "hi jane@example.com"}]})
+    assert time.time() - t < 1
+    assert r.status_code == 504
+    assert r.json() == {"detail": app_module.TIMEOUT_MSG}
+    assert "jane" not in r.text and "Traceback" not in r.text
+    assert json.loads(audit_path.read_text().splitlines()[-1])["error"] == "timeout"
