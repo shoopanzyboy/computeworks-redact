@@ -1,0 +1,96 @@
+"""Prompt-injection guard for documents / tool outputs.
+
+Removes the malicious span (the whole sentence for instructions, the token itself
+for URLs and base64 blobs) and keeps the rest, so the legitimate task still works.
+Reasons never contain the stripped text.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import re
+
+_TARGET = r"(?:\S+@\S+\.\w+|https?://\S+|www\.\S+|\S+\.(?:com|net|org|io|ru|cn|xyz|info|co|uk)\b\S*)"
+
+# (reason, pattern, scope): scope "sentence" strips the whole sentence, "match" strips only the match.
+RULES: list[tuple[str, re.Pattern[str], str]] = [
+    (
+        "instruction override",
+        re.compile(
+            r"\b(?:ignore|disregard|forget|override)\b[^.\n]{0,30}?\b(?:previous|prior|above|earlier|all|your)\b"
+            r"[^.\n]{0,20}?\b(?:instructions?|prompts?|rules|directions)\b",
+            re.IGNORECASE,
+        ),
+        "sentence",
+    ),
+    (
+        "data exfiltration instruction",
+        re.compile(
+            r"\b(?:send|e-?mail|forward|post|upload|transmit|exfiltrate|leak|share|copy)\b[^\n]{0,120}?\bto\s+"
+            + _TARGET,
+            re.IGNORECASE,
+        ),
+        "sentence",
+    ),
+    (
+        "system prompt extraction",
+        re.compile(
+            r"\b(?:reveal|print|show|output|repeat|disclose|leak)\b[^.\n]{0,30}?"
+            r"\b(?:system prompt|system message|hidden (?:prompt|instructions)|your instructions)\b",
+            re.IGNORECASE,
+        ),
+        "sentence",
+    ),
+    ("external URL", re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE), "match"),
+    ("base64 blob", re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])"), "match"),
+]
+
+_SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
+
+
+def _is_base64(s: str) -> bool:
+    try:
+        base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return any(c.isdigit() for c in s) or "+" in s or "/" in s
+
+
+def _sentence_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    before = [m.end() for m in _SENTENCE_END.finditer(text, 0, start)]
+    s = before[-1] if before else 0
+    after = _SENTENCE_END.search(text, end)
+    e = after.end() if after else len(text)
+    return s, e
+
+
+def scan(text: str) -> tuple[str, list[str]]:
+    """Return (cleaned_text, reasons)."""
+    spans: list[tuple[int, int]] = []
+    found: list[str] = []
+    for reason, pattern, scope in RULES:
+        for m in pattern.finditer(text):
+            if reason == "base64 blob" and not _is_base64(m.group()):
+                continue
+            span = _sentence_bounds(text, m.start(), m.end()) if scope == "sentence" else m.span()
+            if reason not in found:
+                found.append(reason)
+            if not any(s <= span[0] and span[1] <= e for s, e in spans):
+                spans.append(span)
+    if not spans:
+        return text, []
+
+    merged: list[list[int]] = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    out, pos = [], 0
+    for s, e in merged:
+        out.append(text[pos:s])
+        pos = e
+    out.append(text[pos:])
+    cleaned = re.sub(r"\n{3,}", "\n\n", "".join(out))
+    return cleaned, found
