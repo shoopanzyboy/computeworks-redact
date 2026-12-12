@@ -205,6 +205,11 @@
   /* ===== Visual polish (presentation only) ===== */
   .sessionbar[hidden], [hidden] { display: none !important; }
   .chiplabel { font-size: 12px; align-self: center; }
+  .reqbar { border-color: var(--line); background: var(--panel); color: var(--muted); padding: 8px 14px; gap: 8px; }
+  .reqbar b { color: var(--text); }
+  .reqbar .tick { color: var(--on); font-weight: 700; }
+  .reqbar.off { border-color: var(--off); background: rgba(229,72,77,.1); color: var(--off); }
+  .reqbar.off b { color: var(--off); }
   .flow { align-items: stretch; }
   .flow .step { justify-content: center; }
   .flow .arrow { align-self: center; }
@@ -321,6 +326,7 @@
         <span class="lbl">Sensitive values<br />sent to model</span>
       </div>
     </div>
+    <div id="reqBar" class="sessionbar reqbar" hidden aria-live="polite"></div>
     <div id="sessionBar" class="sessionbar" hidden>
       <b>Session vault</b>
       <span>id <code id="sid">-</code></span>
@@ -444,6 +450,7 @@
           $("status").innerHTML = `<div class="status bad">${esc(data.detail || "Error " + r.status)}</div>`;
           $("seen").textContent = "";
           $("reply").textContent = "";
+          $("reqBar").hidden = true;
           refreshAudit();
           return null;
         }
@@ -471,12 +478,28 @@
         $("stats").innerHTML =
           `<span class="chip ${n ? "badc" : "good"}">Sensitive values sent to model: ${n}</span>` +
           `<span class="chip">Guard latency: ${data.guard_ms} ms</span>`;
+        updateReqBar(data, body.gateway);
         if (data.session_id) {
           $("vsize").textContent = data.vault_size;
           startCountdown(data.expires_in);
         }
         refreshAudit();
         return data;
+      }
+
+      // Single-request vault bar (presets A/B/C): shown only when no session bar is on screen.
+      function updateReqBar(data, gatewayOn) {
+        const bar = $("reqBar");
+        if (data.session_id || !$("sessionBar").hidden) {
+          bar.hidden = true;
+          return;
+        }
+        const n = data.redactions.reduce((sum, x) => sum + x.count, 0);
+        bar.classList.toggle("off", !gatewayOn);
+        bar.innerHTML = gatewayOn
+          ? `<b>Request vault</b> · ${n} value${n === 1 ? "" : "s"} · wiped after reply <span class="tick">✓</span>`
+          : "<b>Request vault</b> · gateway off — nothing protected";
+        bar.hidden = false;
       }
 
       // ---- Preset D: two-turn agent task on a session vault ----
@@ -512,6 +535,7 @@
       }
       async function presetD() {
         leaveSession(); // always a fresh session: new id, empty vault, timer reset
+        $("reqBar").hidden = true;
         $("sessionBar").hidden = false;
         $("sessionBar").classList.remove("ended");
         $("sid").textContent = "…";
