@@ -23,7 +23,9 @@ from veil import output_guard, providers
 from veil.detectors import detect
 from veil.doc_guard import guard_documents
 from veil.detectors import _nlp
-from veil.vault import Vault
+from veil.fingerprint import fingerprints
+from veil.sessions import STORE, SessionLimit, session_ref
+from veil.vault import Vault, VaultFull
 
 
 @asynccontextmanager
@@ -49,6 +51,7 @@ class ChatRequest(BaseModel):
     messages: list[Message]
     documents: list[str] = []
     gateway: bool = True  # False only honoured when VEIL_DEMO=1
+    session_id: str | None = None  # optional: reuse a session vault (POST /v1/session)
 
 
 class Redaction(BaseModel):
@@ -65,6 +68,9 @@ class ChatResponse(BaseModel):
     provider: str = ""
     sensitive_sent: int = 0  # values our detectors recognise in what the model received
     guard_ms: int = 0  # time spent in Veil's guards (excludes the model call)
+    session_id: str | None = None
+    vault_size: int | None = None  # entries in the session vault
+    expires_in: int | None = None  # seconds until the session expires
 
 
 def audit(entry: dict) -> None:
@@ -108,13 +114,61 @@ def recent_audit(limit: int = 10) -> list[dict]:
     return [{k: e[k] for k in AUDIT_FIELDS if k in e} for e in reversed(entries)]
 
 
+UNKNOWN_SESSION = "Unknown or expired session"
+
+
+@app.post("/v1/session", status_code=201)
+def create_session() -> dict:
+    try:
+        s = STORE.create()
+    except SessionLimit:
+        raise HTTPException(status_code=429, detail="Too many active sessions; try again later") from None
+    return {
+        "session_id": s.id,
+        "expires_in": STORE.expires_in(s),
+        "idle_timeout_s": int(STORE.idle_s),
+        "max_lifetime_s": int(STORE.max_s),
+        "max_entries": STORE.max_entries,
+    }
+
+
+@app.get("/v1/session/{session_id}")
+def session_status(session_id: str) -> dict:
+    s = STORE.get(session_id, touch=False)
+    if s is None:
+        raise HTTPException(status_code=404, detail=UNKNOWN_SESSION)
+    return {"vault_size": s.vault.size, "expires_in": STORE.expires_in(s)}
+
+
+@app.delete("/v1/session/{session_id}")
+def end_session(session_id: str) -> dict:
+    if not STORE.delete(session_id):
+        raise HTTPException(status_code=404, detail=UNKNOWN_SESSION)
+    return {"deleted": True}
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     if not req.gateway and os.getenv("VEIL_DEMO") != "1":
         raise HTTPException(status_code=403, detail="Gateway bypass is only allowed with VEIL_DEMO=1")
+    if req.session_id is None:
+        return _chat(req, Vault(), {})
+    sess = STORE.get(req.session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail=UNKNOWN_SESSION)
+    with sess.lock:  # one turn at a time per session
+        sess.vault.begin_request()
+        try:
+            resp = _chat(req, sess.vault, {"session": session_ref(sess.id)})
+        except VaultFull:
+            audit({"session": session_ref(sess.id), "gateway": req.gateway, "error": "VaultFull"})
+            raise HTTPException(status_code=413, detail="Session vault is full; end the session and start a new one") from None
+    resp.session_id, resp.vault_size, resp.expires_in = sess.id, sess.vault.size, STORE.expires_in(sess)
+    return resp
 
+
+def _chat(req: ChatRequest, vault: Vault, extra: dict) -> ChatResponse:
     t0 = time.perf_counter()
-    vault = Vault()
     reasons: list[str] = []
     if req.gateway:
         guarded = guard_documents(req.documents, vault)
@@ -131,7 +185,9 @@ def chat(req: ChatRequest) -> ChatResponse:
     model_view = _render(messages, documents)
     sensitive_sent = len(detect(model_view))
     guard_s = time.perf_counter() - t0
-    base = {"provider": provider, "gateway": req.gateway, "sensitive_sent": sensitive_sent}
+    base = {"provider": provider, "gateway": req.gateway, "sensitive_sent": sensitive_sent, **extra}
+    if (fps := fingerprints(vault.request_values)) is not None:
+        base["fingerprints"] = fps
     try:
         raw_reply = _REPLY_POOL.submit(call, messages, documents).result(timeout=REPLY_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001  never echo provider errors: they may contain request data

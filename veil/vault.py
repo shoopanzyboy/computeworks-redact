@@ -1,4 +1,7 @@
-"""Per-request token vault: value -> [TYPE_N] and back. Never persisted."""
+"""Token vault: value -> [TYPE_N] and back. In memory only, never persisted.
+
+Used per request (default) or per session (veil.sessions) for multi-turn agents.
+"""
 
 from __future__ import annotations
 
@@ -10,9 +13,15 @@ from veil.detectors import detect, load_terms
 TOKEN_RE = re.compile(r"\[([A-Z_]+_\d+)\]")
 
 
+class VaultFull(Exception):
+    """Raised when a capped (session) vault would exceed its entry limit."""
+
+
 class Vault:
-    def __init__(self, terms: list[str] | None = None) -> None:
+    def __init__(self, terms: list[str] | None = None, max_entries: int | None = None) -> None:
         self.terms = load_terms() if terms is None else terms
+        self.max_entries = max_entries
+        self.request_values: set[tuple[str, str]] = set()  # (type, value) redacted in the current request
         self._by_value: dict[tuple[str, str], str] = {}
         self._by_token: dict[str, str] = {}
         self._next: Counter[str] = Counter()
@@ -21,6 +30,8 @@ class Vault:
     def _token_for(self, type_: str, value: str) -> str:
         key = (type_, value)
         if key not in self._by_value:
+            if self.max_entries is not None and len(self._by_value) >= self.max_entries:
+                raise VaultFull
             self._next[type_] += 1
             token = f"[{type_}_{self._next[type_]}]"
             self._by_value[key] = token
@@ -33,6 +44,7 @@ class Vault:
             out.append(text[pos : d.start])
             out.append(self._token_for(d.type, d.value))
             self.hits[d.type] += 1
+            self.request_values.add((d.type, d.value))
             pos = d.end
         out.append(text[pos:])
         return "".join(out)
@@ -45,3 +57,18 @@ class Vault:
 
     def values(self) -> set[str]:
         return set(self._by_token.values())
+
+    def begin_request(self) -> None:
+        """Reset per-request counters; the token mapping is kept (session use)."""
+        self.hits.clear()
+        self.request_values.clear()
+
+    @property
+    def size(self) -> int:
+        return len(self._by_token)
+
+    def wipe(self) -> None:
+        self._by_value.clear()
+        self._by_token.clear()
+        self._next.clear()
+        self.begin_request()
