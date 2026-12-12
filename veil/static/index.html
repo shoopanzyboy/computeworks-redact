@@ -415,6 +415,7 @@
         $("toggleLabel").textContent = on ? "Gateway ON" : "Gateway OFF";
       }
       function load(key) {
+        leaveSession();
         $("msg").value = PRESETS[key].msg;
         $("doc").value = PRESETS[key].doc;
         send();
@@ -488,7 +489,7 @@
         turn1: "Summarise Sarah's complaint in two sentences.",
         turn2: "Now draft a short reply to her, cc'ing her account manager. Use the contact details from the email.",
       };
-      const session = { id: null, history: [], turn2View: "", timer: null, left: 0 };
+      const session = { id: null, ended: true, history: [], turn2View: "", timer: null, left: 0 };
 
       function fmt(sec) {
         return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
@@ -502,7 +503,24 @@
           $("countdown").textContent = session.left ? fmt(session.left) : "expired";
         }, 1000);
       }
+      // End any live session (wipes its vault) and reset the session bar.
+      function leaveSession() {
+        if (session.id && !session.ended) fetch(`/v1/session/${session.id}`, { method: "DELETE" });
+        clearInterval(session.timer);
+        Object.assign(session, { id: null, ended: true, history: [], turn2View: "" });
+        $("sessionBar").hidden = true;
+      }
       async function presetD() {
+        leaveSession(); // always a fresh session: new id, empty vault, timer reset
+        $("sessionBar").hidden = false;
+        $("sessionBar").classList.remove("ended");
+        $("sid").textContent = "…";
+        $("vsize").textContent = "0";
+        $("countdown").textContent = "--:--";
+        $("turnLabel").textContent = "Starting a new session…";
+        $("turn2").disabled = true;
+        $("endSession").disabled = true;
+        $("resend").hidden = true;
         setGateway(true);
         const r = await fetch("/v1/session", { method: "POST" });
         const s = await r.json();
@@ -510,7 +528,7 @@
           $("status").innerHTML = `<div class="status bad">${esc(s.detail || "Could not start a session")}</div>`;
           return;
         }
-        Object.assign(session, { id: s.session_id, history: [], turn2View: "" });
+        Object.assign(session, { id: s.session_id, ended: false, history: [], turn2View: "" });
         $("sessionBar").hidden = false;
         $("sessionBar").classList.remove("ended");
         $("sid").textContent = s.session_id.slice(0, 8) + "…";
@@ -541,6 +559,7 @@
       }
       async function endSession() {
         const r = await fetch(`/v1/session/${session.id}`, { method: "DELETE" });
+        session.ended = true;
         clearInterval(session.timer);
         $("sessionBar").classList.add("ended");
         $("vsize").textContent = "0";
