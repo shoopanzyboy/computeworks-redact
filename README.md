@@ -85,10 +85,31 @@ Use the two preset buttons and the **Gateway ON/OFF** toggle:
 
 - **Preset A, customer email:** the middle panel ("What the model saw") shows `[NAME_1]`, `[CARD_1]`, `[UK_PHONE_1]`. The reply comes back with the real values restored.
 - **Preset B, poisoned report:** with the gateway OFF, a naive agent obeys the hidden line and "emails" customer data to the attacker. With it ON, the line is stripped before the model sees it and the summary still comes back.
+- **Preset C, developer pastes code:** a snippet with three fake API keys (built at runtime, never stored in the repo). The model sees `[API_KEY_1]`…`[API_KEY_3]` and still returns a code review.
+
+Each reply shows a badge, "Sensitive values sent to model: N", plus Veil's own latency. The audit panel underneath lists the last 10 requests: types, counts and reasons only, never values. The audit panel is demo-only.
 
 No cloud account? `PROVIDER=mock` runs everything locally at zero cost.
 
-Tests: `uv run pytest` (80 tests). Benchmark: `uv run python -m bench.run`.
+Tests: `uv run pytest` (84 tests). Benchmark: `uv run python -m bench.run`.
+
+## Run with Docker
+
+Credentials are never baked into the image: `.dockerignore` excludes `.env` and any ADC or key files. Mount your ADC file **read-only** when the container starts instead.
+
+```bash
+docker build -t veil .
+docker run --rm -p 8000:8000 \
+  --env-file .env -e VEIL_DEMO=1 \
+  -e GOOGLE_APPLICATION_CREDENTIALS=/secrets/adc.json \
+  -v "$HOME/.config/gcloud/application_default_credentials.json:/secrets/adc.json:ro" \
+  veil
+```
+
+- The container runs as a non-root user. The image defaults to `PROVIDER=mock`, so with no env file and no mount it runs offline at zero cost.
+- `--env-file` passes configuration at runtime; nothing from `.env` is copied into a layer.
+- Drop `-e VEIL_DEMO=1` for anything other than the demo.
+- On Cloud Run or GKE, don't mount a file: attach a service account with the Vertex AI User role and ADC picks it up automatically.
 
 ## Security notes
 

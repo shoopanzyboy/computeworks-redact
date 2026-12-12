@@ -1,0 +1,15 @@
+# Never send secrets or local state into the build context
+.env
+.env.*
+!.env.example
+**/application_default_credentials.json
+**/*.pem
+**/*.key
+.git
+.venv
+logs
+.playwright-mcp
+.pytest_cache
+**/__pycache__
+bench
+tests
