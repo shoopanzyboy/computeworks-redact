@@ -86,9 +86,19 @@ def gemini(messages: list[dict], documents: list[str]) -> str:
     resp = _vertex_client().models.generate_content(
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash"),
         contents=contents,
-        config=types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=1024),
+        # Thinking tokens count against max_output_tokens: at 1024 the model spent ~600 on thinking,
+        # leaving too little room for longer replies. Disable thinking for replies and raise the cap.
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM,
+            max_output_tokens=int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "4096")),
+            thinking_config=types.ThinkingConfig(thinking_budget=int(os.getenv("GEMINI_THINKING_BUDGET", "0"))),
+        ),
     )
-    return resp.text or ""
+    text = resp.text or ""
+    candidates = getattr(resp, "candidates", None)
+    if candidates and candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
+        text += "\n\n[Reply cut off at the length limit]"
+    return text
 
 
 PROVIDERS = {"mock": mock, "claude": claude, "gemini": gemini}
