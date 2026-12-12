@@ -92,14 +92,36 @@ def _nlp():
     return spacy.load("en_core_web_sm", disable=["lemmatizer"])
 
 
+# Leading words the small model sweeps into PERSON spans: prompt verbs, greetings, titles.
+_NAME_PREFIX_NOISE = {
+    "summarise", "summarize", "draft", "write", "email", "e-mail", "call", "reply", "ask", "tell", "translate",
+    "review", "contact", "thank", "thanks", "dear", "hi", "hello", "hey", "from", "cc", "bcc", "regards", "please",
+    "mr", "mrs", "ms", "miss", "mx", "dr", "prof", "sir", "madam",
+}
+
+
 def detect_names(text: str) -> list[Detection]:
-    """PERSON entities from the local spaCy model."""
-    return [
-        Detection("NAME", e.start_char, e.end_char, e.text)
-        for e in _nlp()(text).ents
-        # require a proper noun: the small model sometimes tags sentence-initial verbs ("Summarise") as PERSON
-        if e.label_ == "PERSON" and len(e.text.strip()) > 1 and any(t.pos_ == "PROPN" for t in e)
-    ]
+    """PERSON entities from the local spaCy model, trimmed to their proper nouns.
+
+    Trimming drops words the small model sweeps in ("Summarise Sarah's" -> "Sarah") and the
+    possessive 's, so partial mentions can be linked to the full name in the vault.
+    """
+    out = []
+    for e in _nlp()(text).ents:
+        if e.label_ != "PERSON":
+            continue
+        toks = list(e)
+        while toks and toks[0].lower_.rstrip(".") in _NAME_PREFIX_NOISE:  # "Summarise Sarah", "Ms Mitchell"
+            toks.pop(0)
+        propn = [t for t in toks if t.pos_ == "PROPN"]
+        if not propn:  # the small model sometimes tags sentence-initial verbs ("Summarise") as PERSON
+            continue
+        start, end = propn[0].idx, propn[-1].idx + len(propn[-1].text)
+        value = re.sub(r"['\u2019]s$", "", text[start:end])
+        end = start + len(value)
+        if len(value.strip()) > 1:
+            out.append(Detection("NAME", start, end, value))
+    return out
 
 
 def detect(text: str, terms: list[str] | None = None, ner: bool = True) -> list[Detection]:

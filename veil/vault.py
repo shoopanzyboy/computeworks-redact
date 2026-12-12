@@ -27,10 +27,29 @@ class Vault:
         self._next: Counter[str] = Counter()
         self.hits: Counter[str] = Counter()
 
+    def _linked_name(self, value: str) -> str | None:
+        """Token of the one known name this one is part of (first name / surname) or extends."""
+        parts = value.casefold().split()
+        hits = set()
+        for (t, v), tok in self._by_value.items():
+            if t != "NAME":
+                continue
+            known = v.casefold().split()
+            if (len(parts) == 1 and len(known) > 1 and parts[0] in known) or (
+                len(parts) > 1 and len(known) == 1 and known[0] in parts
+            ):
+                hits.add(tok)
+        return hits.pop() if len(hits) == 1 else None  # ambiguous or none: new token
+
     def _token_for(self, type_: str, value: str) -> str:
         key = (type_, value)
+        if key not in self._by_value and type_ == "NAME" and (tok := self._linked_name(value)):
+            self._by_value[key] = tok
+            if len(value.split()) > 1:  # a full name arrived after its partial: restore to the full name
+                self._by_token[tok[1:-1]] = value
+            return tok
         if key not in self._by_value:
-            if self.max_entries is not None and len(self._by_value) >= self.max_entries:
+            if self.max_entries is not None and len(self._by_token) >= self.max_entries:
                 raise VaultFull
             self._next[type_] += 1
             token = f"[{type_}_{self._next[type_]}]"
@@ -40,7 +59,11 @@ class Vault:
 
     def redact(self, text: str) -> str:
         out, pos = [], 0
-        for d in detect(text, self.terms):
+        found = detect(text, self.terms)
+        for d in found:  # register full names first so earlier partial mentions can link to them
+            if d.type == "NAME" and len(d.value.split()) > 1:
+                self._token_for(d.type, d.value)
+        for d in found:
             out.append(text[pos : d.start])
             out.append(self._token_for(d.type, d.value))
             self.hits[d.type] += 1
