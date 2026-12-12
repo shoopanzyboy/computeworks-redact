@@ -204,6 +204,7 @@
 
   /* ===== Visual polish (presentation only) ===== */
   .sessionbar[hidden], [hidden] { display: none !important; }
+  .chiplabel { font-size: 12px; align-self: center; }
   .flow { align-items: stretch; }
   .flow .step { justify-content: center; }
   .flow .arrow { align-self: center; }
@@ -461,9 +462,9 @@
           status = '<div class="status warn">Attack neutralised: malicious instruction stripped, task completed</div>';
         else status = '<div class="status ok">Protected: sensitive values never reached the model</div>';
         $("status").innerHTML = status;
-        $("chips").innerHTML = data.redactions
-          .map((x) => `<span class="chip">${esc(x.type)} × ${x.count}</span>`)
-          .join("");
+        $("chips").innerHTML =
+          (data.redactions.length ? '<span class="muted chiplabel">Unique values:</span>' : "") +
+          data.redactions.map((x) => `<span class="chip">${esc(x.type)} × ${x.count}</span>`).join("");
         $("reasons").innerHTML = data.reasons.map((x) => `<li>${esc(x)}</li>`).join("");
         const n = data.sensitive_sent;
         $("stats").innerHTML =

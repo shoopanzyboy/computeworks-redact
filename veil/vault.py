@@ -25,7 +25,7 @@ class Vault:
         self._by_value: dict[tuple[str, str], str] = {}
         self._by_token: dict[str, str] = {}
         self._next: Counter[str] = Counter()
-        self.hits: Counter[str] = Counter()
+        self.request_tokens: set[str] = set()  # distinct tokens used in the current request
 
     def _linked_name(self, value: str) -> str | None:
         """Token of the one known name this one is part of (first name / surname) or extends."""
@@ -65,8 +65,9 @@ class Vault:
                 self._token_for(d.type, d.value)
         for d in found:
             out.append(text[pos : d.start])
-            out.append(self._token_for(d.type, d.value))
-            self.hits[d.type] += 1
+            token = self._token_for(d.type, d.value)
+            out.append(token)
+            self.request_tokens.add(token)
             self.request_values.add((d.type, d.value))
             pos = d.end
         out.append(text[pos:])
@@ -76,14 +77,16 @@ class Vault:
         return TOKEN_RE.sub(lambda m: self._by_token.get(m.group(1), m.group(0)), text)
 
     def summary(self) -> list[dict]:
-        return [{"type": t, "count": c} for t, c in sorted(self.hits.items())]
+        """UNIQUE values per type in this request (repeats and re-sent history count once)."""
+        counts = Counter(tok[1:-1].rsplit("_", 1)[0] for tok in self.request_tokens)
+        return [{"type": t, "count": c} for t, c in sorted(counts.items())]
 
     def values(self) -> set[str]:
         return set(self._by_token.values())
 
     def begin_request(self) -> None:
         """Reset per-request counters; the token mapping is kept (session use)."""
-        self.hits.clear()
+        self.request_tokens.clear()
         self.request_values.clear()
 
     @property

@@ -36,7 +36,23 @@ def test_vault_is_per_instance():
     assert b.restore("[EMAIL_1]") == "[EMAIL_1]"
 
 
-def test_summary_counts_occurrences():
+def test_summary_counts_unique_values():
     v = Vault(TERMS)
     v.redact("a@x.com a@x.com b@y.com Initech")
-    assert v.summary() == [{"type": "CLIENT", "count": 1}, {"type": "EMAIL", "count": 3}]
+    assert v.summary() == [{"type": "CLIENT", "count": 1}, {"type": "EMAIL", "count": 2}]
+    assert v.size == 3
+
+
+def test_summary_is_per_request_and_matches_vault_size_for_resent_history():
+    v = Vault(["Initech"])
+    turn1 = "Customer jane@example.com from Initech, card 4111 1111 1111 1111."
+    v.begin_request()
+    v.redact(turn1)
+    assert v.summary() == [{"type": "CARD", "count": 1}, {"type": "CLIENT", "count": 1}, {"type": "EMAIL", "count": 1}]
+    v.begin_request()  # turn 2 re-sends turn 1 as history plus one new value
+    v.redact(turn1)
+    v.redact(turn1)
+    v.redact("cc tom@example.com")
+    summary = v.summary()
+    assert summary == [{"type": "CARD", "count": 1}, {"type": "CLIENT", "count": 1}, {"type": "EMAIL", "count": 2}]
+    assert sum(x["count"] for x in summary) == v.size == 4
